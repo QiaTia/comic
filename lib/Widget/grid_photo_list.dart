@@ -69,20 +69,52 @@ class _GridPhotoItem extends StatelessWidget {
         onTap: () {
           Navigator.pushNamed(context, '/detail', arguments: item);
         },
-        child: GridTile(
-          footer: Material(
-            color: Colors.transparent,
-            shape: const RoundedRectangleBorder(
-              borderRadius: BorderRadius.vertical(bottom: Radius.circular(4)),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: GridTileBar(
-              backgroundColor: Colors.black45,
-              title: _GridTitleText(item.title),
-              // subtitle: _GridTitleText(item.title),
-            ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: Stack(
+            children: [
+              Positioned.fill(child: image),
+              // 底部渐变标题栏
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.bottomCenter,
+                      end: Alignment.topCenter,
+                      colors: [Colors.black87, Colors.black38, Colors.transparent],
+                      stops: [0.0, 0.7, 1.0],
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 20, 8, 7),
+                    child: _GridTitleText(item.title),
+                  ),
+                ),
+              ),
+            if (item.total != null && item.total!.isNotEmpty)
+              Positioned(
+                top: 6,
+                right: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    item.total!,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          child: image,
         ));
   }
 }
@@ -96,7 +128,20 @@ class _GridTitleText extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: text,
-      child: Text(text, overflow: TextOverflow.ellipsis),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          letterSpacing: 0.2,
+          shadows: [
+            Shadow(color: Colors.black38, blurRadius: 2, offset: Offset(0, 1)),
+          ],
+        ),
+      ),
     );
   }
 }

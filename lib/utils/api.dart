@@ -32,12 +32,14 @@ class APIServer {
           .split('-')[1]
           .replaceAll(RegExp('.html\$'), '');
       var title = element.querySelector('.topgrid-desc')!.text.trim();
+      String? total = element.querySelector('.pcount')!.text.trim() ?? '';
       var imageTemp =
           element.querySelector('.top_grid > div')!.attributes['style']!;
       // print(imageTemp);
       var image = reg.allMatches(imageTemp).first[0]!;
       // print('$title name is $link !');
       chapterList.add(ChapterItemProp(
+        total: total,
           title: title, id: link, image: httpService.completionUri(image)));
     }
     return ChapterProp(
@@ -97,8 +99,9 @@ class APIServer {
           element.querySelector('.top_grid > div')!.attributes['style']!;
       // print(imageTemp);
       var image = reg.allMatches(imageTemp).first[0]!;
+      var total = element.querySelector('.pcount')!.text.trim();
       // print('$title name is $link !');
-      chapterList.add(ChapterItemProp(title: title, id: link, image: image));
+      chapterList.add(ChapterItemProp(title: title, id: link, image: image, total: total));
     }
     return ChapterProp(
         currentPage: page,
@@ -133,7 +136,9 @@ class ChapterItemProp {
   final String title;
   final String id;
   final String image;
-  ChapterItemProp({required this.title, required this.id, required this.image});
+  final String? total;
+
+  ChapterItemProp({required this.title, required this.id, required this.image, this.total});
 
   // fromJson(Map<String, dynamic> json, this.title, this.id, this.image)
   //     : title = json['title'],
