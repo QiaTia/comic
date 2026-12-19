@@ -1,17 +1,26 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../utils/cache_manager.dart';
 import '../../utils/image.dart';
 
 class GalleryList extends StatefulWidget {
   GalleryList(
-      {super.key, required this.list, this.index = 0, this.heroTag = ''})
+      {super.key,
+      required this.list,
+      this.index = 0,
+      this.heroTag = '',
+      this.cacheId})
       : pageController = PageController(initialPage: index);
   final List<String> list;
   String heroTag;
   int index;
+
+  /// 章节 id，用于优先加载本地缓存图片
+  final String? cacheId;
   final PageController pageController;
 
   @override
@@ -69,9 +78,20 @@ class _PhotoViewGalleryScreenState extends State<GalleryList> {
                     child: PhotoViewGallery.builder(
                       scrollPhysics: const BouncingScrollPhysics(),
                       builder: (BuildContext context, int index) {
+                        final local = widget.cacheId != null
+                            ? MangaCache.instance
+                                .localPath(widget.cacheId!, index)
+                            : null;
+                        late final ImageProvider provider;
+                        if (local != null) {
+                          provider = FileImage(File(local));
+                        } else {
+                          provider =
+                              CachedNetworkImageProvider(widget.list[index]);
+                        }
+
                         return PhotoViewGalleryPageOptions(
-                          imageProvider:
-                              CachedNetworkImageProvider(widget.list[index]),
+                          imageProvider: provider,
                           heroAttributes: widget.heroTag.isNotEmpty
                               ? PhotoViewHeroAttributes(tag: widget.heroTag)
                               : null,

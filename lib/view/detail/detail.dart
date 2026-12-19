@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:comic/utils/historyStorage.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:get/get.dart';
 import '../../widget/route_animation.dart';
 import '../../utils/api.dart';
+import '../../utils/cache_manager.dart';
 import '../../utils/request.dart';
 import '../../utils/volumeListen.dart';
 import 'gallery.dart';
@@ -47,10 +49,6 @@ class _ComicDetail extends State<ComicDetail> {
   bool isAppBar = true;
   // 当前页数
   RxInt currentPage = 0.obs;
-  // 图片缓存中
-  RxBool isImagePreloading = false.obs;
-  // 图片缓存完成
-  RxBool isImagePreloaded = false.obs;
   final ScrollOffsetController _controller = ScrollOffsetController();
   final ItemScrollController itemScrollController = ItemScrollController();
 
@@ -94,19 +92,36 @@ class _ComicDetail extends State<ComicDetail> {
         curve: Curves.linear);
   }
 
-  void onPreload() async {
-    if (isImagePreloading.value || isImagePreloaded.value) {
-      Get.snackbar(title, "任务已经在进行中啦——");
-      return;
-    }
+  /// 点击下载按钮：把当前章节加入缓存管理，并在后台缓存全部图片
+  Future<void> onCache() async {
     final list = _photos.map((el) => el.url).toList();
     if (list.isEmpty) {
       Get.snackbar(title, "请等待⌛️图片列表完成 !");
       return;
     }
-    isImagePreloading.value = true;
-    await _preloader.preloadImages(list, context);
-    isImagePreloaded.value = true;
+    final cache = MangaCache.instance;
+    final existing = cache.taskOf(widget.options.id);
+    if (existing != null) {
+      if (existing.status == CacheStatus.paused) {
+        await cache.resume(existing.id);
+        Get.snackbar(title, 'cacheResumed'.tr);
+      } else {
+        Get.snackbar(title, 'cacheAlready'.tr);
+      }
+      return;
+    }
+    try {
+      await cache.addTask(
+        id: widget.options.id,
+        title: title,
+        cover: widget.options.image,
+        urls: list,
+      );
+      Get.snackbar(title, 'cacheAdded'.tr);
+    } catch (e) {
+      debugPrint('[cache] 加入缓存失败: $e');
+      Get.snackbar(title, 'cacheAddFailed'.tr);
+    }
   }
   /// 初始化内容
   void init() async {
@@ -167,8 +182,30 @@ class _ComicDetail extends State<ComicDetail> {
                     title: Text(title),
                     actions: [
                       IconButton(
-                        onPressed: onPreload,
-                        icon: Obx(() => isImagePreloaded.value ? const Icon(Icons.download_done) : const Icon(Icons.download))),
+                        tooltip: 'cacheManga'.tr,
+                        onPressed: onCache,
+                        icon: ListenableBuilder(
+                          listenable: MangaCache.instance,
+                          builder: (context, _) {
+                            final task =
+                                MangaCache.instance.taskOf(widget.options.id);
+                            IconData icon = Icons.download;
+                            if (task != null) {
+                              switch (task.status) {
+                                case CacheStatus.downloading:
+                                  icon = Icons.downloading;
+                                  break;
+                                case CacheStatus.paused:
+                                  icon = Icons.pause_circle_outline;
+                                  break;
+                                case CacheStatus.completed:
+                                  icon = Icons.download_done;
+                                  break;
+                              }
+                            }
+                            return Icon(icon);
+                          },
+                        )),
                       SizedBox(
                         width: 98,
                         child:Obx(() => TextField(
@@ -295,7 +332,8 @@ class __PhotoListWidget extends State<_PhotoList> {
   final ScrollOffsetListener scrollOffsetListener =
       ScrollOffsetListener.create();
 
-  /// 初始定位是否已完成（完成后才允许把位置写入历史记录）。
+  /// 初始定位是否已完成（完成后才允许把位置写入历史记录；
+  /// 用户手动操作后视为已完成，否则本次阅读进度无法落库）。
   bool _initialJumpDone = false;
 
   /// 用户是否已手动滑动（滑动后立即放弃定位重试，尊重用户操作）。
@@ -305,6 +343,16 @@ class __PhotoListWidget extends State<_PhotoList> {
   int _jumpAttempts = 0;
   int _stableChecks = 0;
   Timer? _jumpRetryTimer;
+
+  /// 用户手动操作后放弃自动定位，并把当前位置视作用户的选择。
+  /// 必须同时置 _initialJumpDone：此前只停重试不开放写入，
+  /// 导致从历史记录进入后一旦滑动，本次阅读进度永远不会落库。
+  void _abandonAutoJump() {
+    _userInteracted = true;
+    if (_initialJumpDone) return;
+    _jumpRetryTimer?.cancel();
+    _initialJumpDone = true;
+  }
 
   /// 动态拼装列表
   void _retrieveData() {
@@ -352,8 +400,9 @@ class __PhotoListWidget extends State<_PhotoList> {
   ///
   /// 图片异步加载导致 item 高度从占位 150px 涨到真实值，上方内容增长
   /// 会持续把锚定页顶出视口。策略：目标页未贴近视口顶部就重新 jumpTo；
-  /// 已到位则继续观察（连续 3 次确认稳定才算完成）；用户手动滑动或
-  /// 重试超限时放弃。完成前不写历史（避免错位 index 覆盖真实进度）。
+  /// 已到位则继续观察（连续 3 次确认稳定才算完成）；用户手动操作或
+  /// 重试超限时放弃。自动定位进行中不写历史（避免错位 index 覆盖
+  /// 真实进度），放弃后由 _abandonAutoJump 放开写入。
   void _tryInitialJump() {
     if (!mounted || _initialJumpDone || _userInteracted) return;
     if (_jumpAttempts++ > 12) {
@@ -416,8 +465,9 @@ class __PhotoListWidget extends State<_PhotoList> {
   @override
   Widget build(BuildContext context) {
     return Listener(
-        // 用户一旦触摸列表就放弃自动定位重试，尊重用户操作
-        onPointerDown: (_) => _userInteracted = true,
+        // 用户一旦触摸列表就放弃自动定位重试，尊重用户操作，
+        // 同时开放历史写入（否则本次阅读进度无法更新）
+        onPointerDown: (_) => _abandonAutoJump(),
         child: ScrollablePositionedList.builder(
         physics: const ClampingScrollPhysics(), //去掉弹性,
         // padding: const EdgeInsets.symmetric(vertical: 8),
@@ -469,6 +519,7 @@ class __PhotoListWidget extends State<_PhotoList> {
           }
           return _ListPhotoItem(
             item: _list[index],
+            localFile: MangaCache.instance.localPath(widget.id, index),
             onTapDown: widget.onTapDown,
             onLongPress: () async {
               // 点击查看大图
@@ -480,6 +531,7 @@ class __PhotoListWidget extends State<_PhotoList> {
                   .push<int>(FadeRoute(page: GalleryList(
                 list: widget.list.map((e) => e.url).toList(),
                 index: index,
+                cacheId: widget.id,
               )));
               // 同步查看位置（大图页 pop 返回当前索引；系统返回键等返回 null）
               if (result != null && result != index) {
@@ -498,9 +550,16 @@ class _ListPhotoItem extends StatelessWidget {
   // 非 const 构造：_headers 是 late final（构造后惰性求值一次），
   // 与 const 构造不兼容；调用处本就不使用 const。
   _ListPhotoItem(
-      {Key? key, required this.item, this.onTapDown, this.onLongPress})
+      {Key? key,
+      required this.item,
+      this.localFile,
+      this.onTapDown,
+      this.onLongPress})
       : super(key: key);
   final _Photo item;
+
+  /// 本地缓存文件路径（存在时优先离线加载）
+  final String? localFile;
   final _ListPhotoItemTap? onLongPress;
   final _ListPhotoItemTapDown? onTapDown;
 
@@ -522,26 +581,44 @@ class _ListPhotoItem extends StatelessWidget {
             width: constraints.maxWidth,
             constraints: const BoxConstraints(minHeight: 150),
             child: Center(
-              child: CachedNetworkImage(
-                imageUrl: item.url,
-                httpHeaders: _headers,
-                // 内存解码降采样：漫画原图约 1200×1800，全尺寸解码每张
-                // ~8.6MB RGBA，叠加 minCacheExtent 1.4 屏的预渲染区，
-                // 解码缓存与 GPU 纹理压力直接表现为滚动掉帧。限制到
-                // 2 倍物理屏宽，视觉无差异、内存降 60%+。
-                memCacheWidth:
-                    (MediaQuery.of(context).size.width *
-                            MediaQuery.of(context).devicePixelRatio *
-                            2)
-                        .round(),
-                fit: BoxFit.fitWidth,
-                progressIndicatorBuilder: (context, url, downloadProgress) =>
-                    CircularProgressIndicator(value: downloadProgress.progress),
-                errorWidget: (context, url, error) => const Icon(Icons.error),
-              ),
+              child: _buildImage(context),
             )),
       );
     });
+  }
+
+  Widget _buildImage(BuildContext context) {
+    // 内存解码降采样：漫画原图约 1200×1800，全尺寸解码每张
+    // ~8.6MB RGBA，叠加 minCacheExtent 1.4 屏的预渲染区，
+    // 解码缓存与 GPU 纹理压力直接表现为滚动掉帧。限制到
+    // 2 倍物理屏宽，视觉无差异、内存降 60%+。
+    final cacheWidth = (MediaQuery.of(context).size.width *
+            MediaQuery.of(context).devicePixelRatio *
+            2)
+        .round();
+    final path = localFile;
+    if (path != null) {
+      return Image.file(
+        File(path),
+        fit: BoxFit.fitWidth,
+        cacheWidth: cacheWidth,
+        errorBuilder: (context, error, stackTrace) =>
+            _buildNetworkImage(cacheWidth),
+      );
+    }
+    return _buildNetworkImage(cacheWidth);
+  }
+
+  Widget _buildNetworkImage(int cacheWidth) {
+    return CachedNetworkImage(
+      imageUrl: item.url,
+      httpHeaders: _headers,
+      memCacheWidth: cacheWidth,
+      fit: BoxFit.fitWidth,
+      progressIndicatorBuilder: (context, url, downloadProgress) =>
+          CircularProgressIndicator(value: downloadProgress.progress),
+      errorWidget: (context, url, error) => const Icon(Icons.error),
+    );
   }
 }
 

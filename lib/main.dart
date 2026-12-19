@@ -9,7 +9,9 @@ import 'view/detail/detail.dart';
 import 'view/detail/chapter.dart';
 import 'view/detail/search.dart';
 import 'view/detail/history.dart';
+import 'view/detail/cache.dart';
 import 'utils/api.dart';
+import 'utils/cache_manager.dart';
 import 'utils/cloudflare.dart';
 import 'utils/cloudflare_bridge.dart';
 import 'utils/turnstile_solver.dart';
@@ -34,6 +36,13 @@ void main() async {
   await CloudflareCookieJar.instance.init();
   // 恢复打码平台配置（自动解 Turnstile 用），未配置时自动降级回 managed 流程
   await CaptchaSettings.instance.init();
+  // 加载离线缓存任务元数据；磁盘进度校正与未完成下载的恢复会在首帧后异步进行。
+  // 桌面端等 sqflite 不可用的环境初始化会失败，不能阻塞启动。
+  try {
+    await MangaCache.instance.init();
+  } catch (e) {
+    debugPrint('[cache] 初始化失败: $e');
+  }
   // 启动后台预热：隐藏 WebView 静默尝试通过 managed 挑战，
   // 成功则首页数据直接加载（无验证页闪现）；失败不弹 UI，
   // 由用户手动重试时再走带 UI 的验证。
@@ -148,6 +157,12 @@ class _MyHomePageState extends State<MyHomePage>
                           Get.to(() => const SettingPage(), transition: Transition.zoom);
                           break;
                         }
+                      case 'cacheManga':
+                        {
+                          Get.to(() => const CacheManagementPage(),
+                              transition: Transition.zoom);
+                          break;
+                        }
                       case 'about':
                         {
                           Get.to(() => const AboutPage(), transition: Transition.zoom);
@@ -160,7 +175,7 @@ class _MyHomePageState extends State<MyHomePage>
                         }
                     }
                   },
-                  itemBuilder: (context) => ['setting', 'about']
+                  itemBuilder: (context) => ['setting', 'cacheManga', 'about']
                       .map((name) => PopupMenuItem(
                             value: name,
                             child: Text(name.tr),
@@ -180,6 +195,13 @@ class _MyHomePageState extends State<MyHomePage>
                       await bridge.openManualVerify();
                     },
                     icon: const Icon(Icons.verified_user_outlined)),
+                IconButton(
+                    tooltip: 'cacheManga'.tr,
+                    onPressed: () {
+                      Get.to(() => const CacheManagementPage(),
+                          transition: Transition.zoom);
+                    },
+                    icon: const Icon(Icons.download_for_offline_outlined)),
                 IconButton(
                     tooltip: 'History',
                     onPressed: () {
